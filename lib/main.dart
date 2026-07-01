@@ -49,7 +49,8 @@ class _FloatingVolumeOverlayState extends State<FloatingVolumeOverlay> {
 
     // Subscribe to the StreamController's stream
     _volumeSubscription = _volumeStreamController.stream.listen((volume) {
-      if (mounted) {
+      // OPTIMIZATION RULE: Only call setState if the value is different from current state
+      if (mounted && volume != _currentVolume) {
         setState(() {
           _currentVolume = volume;
         });
@@ -230,18 +231,23 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _checkStatus();
+    
+    // Defer heavy platform channel status calls until after the first frame renders completely
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkStatus();
+    });
   }
 
   Future<void> _checkStatus() async {
     final hasPerm = await FlutterOverlayWindow.isPermissionGranted();
     final isActive = await FlutterOverlayWindow.isActive();
-    setState(() {
-      _hasPermission = hasPerm;
-      _isOverlayActive = isActive;
-    });
+    if (mounted) { // Added a mounting safety check
+      setState(() {
+        _hasPermission = hasPerm;
+        _isOverlayActive = isActive;
+      });
+    }
   }
-
   Future<void> _requestPermission() async {
     final status = await FlutterOverlayWindow.requestPermission();
     setState(() {
