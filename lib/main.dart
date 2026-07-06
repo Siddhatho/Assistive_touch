@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 
@@ -8,190 +9,7 @@ void main() {
   runApp(const MyApp());
 }
 
-@pragma("vm:entry-point")
-void overlayMain() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(
-    const MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: FloatingVolumeOverlay(),
-      ),
-    ),
-  );
-}
-
-class FloatingVolumeOverlay extends StatefulWidget {
-  const FloatingVolumeOverlay({super.key});
-
-  @override
-  State<FloatingVolumeOverlay> createState() => _FloatingVolumeOverlayState();
-}
-
-class _FloatingVolumeOverlayState extends State<FloatingVolumeOverlay> {
-  bool _isExpanded = false;
-  double _currentVolume = 0.0;
-  late final StreamController<double> _volumeStreamController;
-  StreamSubscription<double>? _volumeSubscription;
-
-  @override
-  void initState() {
-    super.initState();
-    _volumeStreamController = StreamController<double>();
-
-    // Register listener which feeds our StreamController
-    FlutterVolumeController.addListener((volume) {
-      if (!_volumeStreamController.isClosed) {
-        _volumeStreamController.add(volume);
-      }
-    });
-
-    // Subscribe to the StreamController's stream
-    _volumeSubscription = _volumeStreamController.stream.listen((volume) {
-      // OPTIMIZATION RULE: Only call setState if the value is different from current state
-      if (mounted && volume != _currentVolume) {
-        setState(() {
-          _currentVolume = volume;
-        });
-      }
-    });
-
-    _fetchInitialVolume();
-  }
-
-  Future<void> _fetchInitialVolume() async {
-    try {
-      final vol = await FlutterVolumeController.getVolume();
-      if (vol != null && mounted) {
-        setState(() {
-          _currentVolume = vol;
-        });
-      }
-    } catch (e) {
-      debugPrint('Error fetching volume: $e');
-    }
-  }
-
-  @override
-  void dispose() {
-    _volumeSubscription?.cancel();
-    _volumeStreamController.close();
-    FlutterVolumeController.removeListener();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeInOut,
-        width: _isExpanded ? 220 : 64,
-        height: 64,
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.85),
-          borderRadius: BorderRadius.circular(32),
-          border: Border.all(color: Colors.white24, width: 1.5),
-          boxShadow: const [
-            BoxShadow(
-              color: Colors.black45,
-              blurRadius: 10,
-              spreadRadius: 2,
-              offset: Offset(0, 4),
-            ),
-          ],
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          physics: const NeverScrollableScrollPhysics(),
-          child: SizedBox(
-            width: _isExpanded ? 220 : 64,
-            height: 64,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: _isExpanded
-                  ? [
-                      IconButton(
-                        icon: const Icon(Icons.volume_down, color: Colors.white, size: 24),
-                        onPressed: () async {
-                          await FlutterVolumeController.lowerVolume(null);
-                        },
-                        tooltip: 'Volume Down',
-                      ),
-                      InkWell(
-                        onTap: () async {
-                          await FlutterOverlayWindow.resizeOverlay(80, 80, true);
-                          setState(() {
-                            _isExpanded = false;
-                          });
-                        },
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.close, color: Colors.redAccent, size: 20),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${(_currentVolume * 100).toInt()}%',
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.volume_up, color: Colors.white, size: 24),
-                        onPressed: () async {
-                          await FlutterVolumeController.raiseVolume(null);
-                        },
-                        tooltip: 'Volume Up',
-                      ),
-                    ]
-                  : [
-                      Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          SizedBox(
-                            width: 52,
-                            height: 52,
-                            child: CircularProgressIndicator(
-                              value: _currentVolume,
-                              strokeWidth: 3,
-                              color: Colors.blueAccent,
-                              backgroundColor: Colors.white12,
-                            ),
-                          ),
-                          IconButton(
-                            icon: Icon(
-                              _currentVolume == 0
-                                  ? Icons.volume_mute
-                                  : _currentVolume < 0.5
-                                      ? Icons.volume_down
-                                      : Icons.volume_up,
-                              color: Colors.white,
-                              size: 24,
-                            ),
-                            onPressed: () async {
-                              await FlutterOverlayWindow.resizeOverlay(220, 80, true);
-                              setState(() {
-                                _isExpanded = true;
-                              });
-                            },
-                            tooltip: 'Expand',
-                          ),
-                        ],
-                      ),
-                    ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
+// Removed old FloatingVolumeOverlay implementation
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -225,8 +43,11 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static const _batteryChannel = MethodChannel('com.example.assistive_touch/battery');
   bool _hasPermission = false;
   bool _isOverlayActive = false;
+  bool _isBatteryOptimized = false;
+  bool _isOverlayRunning = false;
 
   @override
   void initState() {
@@ -235,6 +56,8 @@ class _HomeScreenState extends State<HomeScreen> {
     // Defer heavy platform channel status calls until after the first frame renders completely
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkStatus();
+      _checkBatteryStatus();
+      _checkOverlayStatus();
     });
   }
 
@@ -245,7 +68,40 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _hasPermission = hasPerm;
         _isOverlayActive = isActive;
+        _isOverlayRunning = isActive;
       });
+    }
+  }
+
+  Future<void> _checkOverlayStatus() async {
+    final bool isActive = await FlutterOverlayWindow.isActive();
+    if (mounted) {
+      setState(() {
+        _isOverlayRunning = isActive;
+      });
+    }
+  }
+
+  Future<void> _checkBatteryStatus() async {
+    try {
+      final bool isOptimized = await _batteryChannel.invokeMethod('isBatteryOptimized');
+      if (mounted) {
+        setState(() {
+          _isBatteryOptimized = isOptimized;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error checking battery status: $e');
+    }
+  }
+
+  Future<void> _requestBatteryExemption() async {
+    try {
+      await _batteryChannel.invokeMethod('requestExemption');
+      // Re-verify status shortly after returning from system settings screen
+      Future.delayed(const Duration(seconds: 2), _checkBatteryStatus);
+    } catch (e) {
+      debugPrint('Error requesting exemption: $e');
     }
   }
   Future<void> _requestPermission() async {
@@ -261,17 +117,34 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!_hasPermission) return;
     }
 
-    if (_isOverlayActive) {
+    if (_isOverlayRunning) {
       await FlutterOverlayWindow.closeOverlay();
+      setState(() {
+        _isOverlayRunning = false;
+      });
     } else {
-      await FlutterOverlayWindow.showOverlay(
-        height: 80,
-        width: 80,
-        alignment: OverlayAlignment.center,
-        enableDrag: true,
-        overlayTitle: "Volume Controller",
-        overlayContent: "Tap to adjust volume",
-      );
+      try {
+        await FlutterOverlayWindow.showOverlay(
+          height: WindowSize.matchParent,
+          width: WindowSize.matchParent,
+          alignment: OverlayAlignment.center,
+          enableDrag: true,
+          overlayTitle: "Volume Controller",
+          overlayContent: "Tap to adjust volume",
+        );
+        debugPrint('showOverlay() completed without throwing');
+      } catch (e, stack) {
+        debugPrint('showOverlay() ERROR: $e');
+        debugPrint('STACK: $stack');
+      }
+
+      await Future.delayed(const Duration(milliseconds: 800));
+      final active = await FlutterOverlayWindow.isActive();
+      debugPrint('isActive after delay: $active');
+
+      setState(() {
+        _isOverlayRunning = true;
+      });
     }
     await _checkStatus();
   }
@@ -381,9 +254,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               style: TextStyle(color: Colors.white70),
                             ),
                             Text(
-                              _isOverlayActive ? 'Running' : 'Stopped',
+                              _isOverlayRunning ? 'Running' : 'Stopped',
                               style: TextStyle(
-                                color: _isOverlayActive ? Colors.blueAccent : Colors.white54,
+                                color: _isOverlayRunning ? Colors.green : Colors.white54,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -392,6 +265,52 @@ class _HomeScreenState extends State<HomeScreen> {
                       ],
                     ),
                   ),
+                  if (_isBatteryOptimized) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
+                      ),
+                      child: Column(
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.warning_amber_rounded, color: Colors.amber),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Performance Restricted',
+                                  style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Aggressive system power savings may kill your overlay bubble unexpectedly in the background.',
+                            style: TextStyle(fontSize: 13, color: Colors.white70),
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.amber,
+                                side: const BorderSide(color: Colors.amber),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                              onPressed: _requestBatteryExemption,
+                              child: const Text('Whitelist Application'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 40),
                   // Action buttons
                   if (!_hasPermission)
@@ -421,7 +340,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       height: 56,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _isOverlayActive ? Colors.redAccent : Colors.blueAccent,
+                          backgroundColor: _isOverlayRunning ? Colors.redAccent : Colors.blueAccent,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -429,9 +348,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           elevation: 2,
                         ),
                         onPressed: _toggleOverlay,
-                        icon: Icon(_isOverlayActive ? Icons.stop_rounded : Icons.play_arrow_rounded),
+                        icon: Icon(_isOverlayRunning ? Icons.stop_rounded : Icons.play_arrow_rounded),
                         label: Text(
-                          _isOverlayActive ? 'Stop Floating Controller' : 'Start Floating Controller',
+                          _isOverlayRunning ? 'Stop Floating Controller' : 'Start Floating Controller',
                           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -442,6 +361,301 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+@pragma("vm:entry-point")
+void overlayMain() {
+  runApp(const MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: OverlayControllerBubble(),
+  ));
+}
+
+class OverlayControllerBubble extends StatefulWidget {
+  const OverlayControllerBubble({super.key});
+
+  @override
+  State<OverlayControllerBubble> createState() => _OverlayControllerBubbleState();
+}
+
+class _OverlayControllerBubbleState extends State<OverlayControllerBubble> {
+  double _currentVolume = 0.5;
+  bool _isExpanded = false;
+  double? _lastNonZeroVolume;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchInitialVolume();
+    FlutterVolumeController.addListener((volume) {
+      if (mounted) {
+        setState(() {
+          _currentVolume = volume;
+        });
+      }
+    });
+  }
+
+  Future<void> _fetchInitialVolume() async {
+    try {
+      final vol = await FlutterVolumeController.getVolume();
+      if (vol != null && mounted) {
+        setState(() {
+          _currentVolume = vol;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error fetching volume: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    FlutterVolumeController.removeListener();
+    super.dispose();
+  }
+
+  Widget _buildIconButton({
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        splashColor: Colors.white.withOpacity(0.2),
+        highlightColor: Colors.white.withOpacity(0.1),
+        child: Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white.withOpacity(0.05),
+          ),
+          child: Icon(icon, color: Colors.white, size: 20),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCollapsedBubble() {
+    return Center(
+      key: const ValueKey('collapsed'),
+      child: GestureDetector(
+        onTap: () {
+          setState(() {
+            _isExpanded = true;
+          });
+        },
+        onVerticalDragUpdate: (details) {
+          final double delta = -details.delta.dy / 200.0;
+          final double newVolume = (_currentVolume + delta).clamp(0.0, 1.0);
+          if (newVolume != _currentVolume) {
+            if ((_currentVolume * 10).floor() != (newVolume * 10).floor()) {
+              HapticFeedback.lightImpact();
+            }
+            setState(() {
+              _currentVolume = newVolume;
+            });
+            FlutterVolumeController.setVolume(newVolume);
+          }
+        },
+        child: Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF1A1F2E).withOpacity(0.85),
+            border: Border.all(
+              color: Colors.blueAccent.withOpacity(0.6),
+              width: 2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.blueAccent.withOpacity(0.3),
+                blurRadius: 8,
+                spreadRadius: 1,
+              )
+            ],
+          ),
+          child: const Icon(
+            Icons.volume_up_rounded,
+            color: Colors.white,
+            size: 24,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExpandedPanel() {
+    return Stack(
+      key: const ValueKey('expanded'),
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              setState(() {
+                _isExpanded = false;
+              });
+            },
+            child: const SizedBox.expand(),
+          ),
+        ),
+        Center(
+          child: GestureDetector(
+            onTap: () {}, // Prevent tap from bubbling to background
+            child: Container(
+              width: 220,
+              height: 160,
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A1F2E).withOpacity(0.85),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Colors.blueAccent.withOpacity(0.3),
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.3),
+                    blurRadius: 12,
+                    spreadRadius: 2,
+                  ),
+                ],
+              ),
+              child: Stack(
+                children: [
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8.0),
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: Colors.white30,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: GestureDetector(
+                      onTap: () {
+                        setState(() {
+                          _isExpanded = false;
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        color: Colors.transparent,
+                        child: const Icon(
+                          Icons.close_rounded,
+                          color: Colors.white70,
+                          size: 16,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned.fill(
+                    top: 24,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _buildIconButton(
+                                icon: Icons.volume_up_rounded,
+                                onTap: () {
+                                  final double newVol = (_currentVolume + 0.1).clamp(0.0, 1.0);
+                                  setState(() {
+                                    _currentVolume = newVol;
+                                  });
+                                  FlutterVolumeController.setVolume(newVol);
+                                },
+                              ),
+                              _buildIconButton(
+                                icon: Icons.volume_down_rounded,
+                                onTap: () {
+                                  final double newVol = (_currentVolume - 0.1).clamp(0.0, 1.0);
+                                  setState(() {
+                                    _currentVolume = newVol;
+                                  });
+                                  FlutterVolumeController.setVolume(newVol);
+                                },
+                              ),
+                              _buildIconButton(
+                                icon: _currentVolume == 0.0 ? Icons.volume_mute_rounded : Icons.volume_off_rounded,
+                                onTap: () {
+                                  if (_currentVolume > 0.0) {
+                                    _lastNonZeroVolume = _currentVolume;
+                                    setState(() {
+                                      _currentVolume = 0.0;
+                                    });
+                                    FlutterVolumeController.setVolume(0.0);
+                                  } else {
+                                    final double restoreVol = _lastNonZeroVolume ?? 0.5;
+                                    setState(() {
+                                      _currentVolume = restoreVol;
+                                    });
+                                    FlutterVolumeController.setVolume(restoreVol);
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _buildIconButton(
+                                icon: Icons.home_rounded,
+                                onTap: () => debugPrint('Home pressed'),
+                              ),
+                              _buildIconButton(
+                                icon: Icons.arrow_back_rounded,
+                                onTap: () => debugPrint('Back pressed'),
+                              ),
+                              _buildIconButton(
+                                icon: Icons.apps_rounded,
+                                onTap: () => debugPrint('Recents pressed'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 200),
+      switchInCurve: Curves.easeOutBack,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (child, animation) {
+        return ScaleTransition(
+          scale: animation,
+          child: child,
+        );
+      },
+      child: _isExpanded ? _buildExpandedPanel() : _buildCollapsedBubble(),
     );
   }
 }

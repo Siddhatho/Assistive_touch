@@ -58,3 +58,6 @@ app.*.map.json
 local.properties
 *.keystore
 *.jks
+workspace_audit.md
+overlay_log.txt
+PROJECT_STATUS.md
